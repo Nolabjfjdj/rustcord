@@ -30,10 +30,12 @@ impl Plugin for FakeDeafen {
     }
 
     fn voice_state(&mut self, cx: &Cx, mute: &mut bool, deaf: &mut bool) {
-        if cx.settings.bool("fakeMute") {
+        let fake_mute = cx.settings.bool("fakeMute");
+        let fake_deafen = cx.settings.bool("fakeDeafen");
+        if fake_mute || fake_deafen {
             *mute = true;
         }
-        if cx.settings.bool("fakeDeafen") {
+        if fake_deafen {
             *deaf = true;
         }
     }
