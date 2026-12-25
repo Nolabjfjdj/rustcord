@@ -1422,7 +1422,10 @@ impl RustCord {
             self.backend.send(Command::VoiceUserVolume { user: Id(user), volume: self.voice_ui.playback_gain(Id(user)) });
         }
         log::info!("voice: joining channel {channel} (mute {} deaf {})", self.self_mute, self.self_deaf);
-        self.backend.send(Command::VoiceState { guild, channel: Some(channel), mute: self.self_mute || self.self_deaf, deaf: self.self_deaf });
+        let mute = self.self_mute || self.self_deaf;
+        let deaf = self.self_deaf;
+        let (wire_mute, wire_deaf) = self.rencord.voice_state(mute, deaf);
+        self.backend.send(Command::VoiceState { guild, channel: Some(channel), mute, deaf, wire_mute, wire_deaf });
     }
 
     /// Show the call you're in: the voice channel's page (a DM call shows the DM).
@@ -1554,7 +1557,9 @@ impl RustCord {
         log::info!("voice: leaving channel {}", v.channel);
         self.voice_cue(crate::audio::Cue::Leave);
         self.backend.send(Command::VoiceDisconnect);
-        self.backend.send(Command::VoiceState { guild: v.guild, channel: None, mute: self.self_mute || self.self_deaf, deaf: self.self_deaf });
+        let mute = self.self_mute || self.self_deaf;
+        let deaf = self.self_deaf;
+        self.backend.send(Command::VoiceState { guild: v.guild, channel: None, mute, deaf, wire_mute: mute, wire_deaf: deaf });
     }
 
     /// Mute / deafen changed in the user panel.
@@ -1568,7 +1573,10 @@ impl RustCord {
         if self.voice.is_some() {
             // Deafening mutes too, as in Discord's own voice states.
             log::info!("voice: self mute {} deaf {}", self.self_mute || self.self_deaf, self.self_deaf);
-            self.backend.send(Command::VoiceSelfState { mute: self.self_mute || self.self_deaf, deaf: self.self_deaf });
+            let mute = self.self_mute || self.self_deaf;
+            let deaf = self.self_deaf;
+            let (wire_mute, wire_deaf) = self.rencord.voice_state(mute, deaf);
+            self.backend.send(Command::VoiceSelfState { mute, deaf, wire_mute, wire_deaf });
         }
     }
 
@@ -1782,7 +1790,9 @@ impl RustCord {
                     None if now >= r.due => {
                         r.left_at = Some(now);
                         v.leave_pending = true;
-                        self.backend.send(Command::VoiceState { guild: v.guild, channel: None, mute: self.self_mute || self.self_deaf, deaf: self.self_deaf });
+                        let mute = self.self_mute || self.self_deaf;
+                        let deaf = self.self_deaf;
+                        self.backend.send(Command::VoiceState { guild: v.guild, channel: None, mute, deaf, wire_mute: mute, wire_deaf: deaf });
                         wake = Some(Duration::from_millis(200));
                     }
                     None => wake = Some(r.due - now),
@@ -1790,7 +1800,10 @@ impl RustCord {
                         log::info!("voice: rejoining ({})", r.why);
                         v.rejoin = None;
                         v.joined_at = now;
-                        self.backend.send(Command::VoiceState { guild: v.guild, channel: Some(v.channel), mute: self.self_mute || self.self_deaf, deaf: self.self_deaf });
+                        let mute = self.self_mute || self.self_deaf;
+                        let deaf = self.self_deaf;
+                        let (wire_mute, wire_deaf) = self.rencord.voice_state(mute, deaf);
+                        self.backend.send(Command::VoiceState { guild: v.guild, channel: Some(v.channel), mute, deaf, wire_mute, wire_deaf });
                         wake = Some(Duration::from_millis(500));
                     }
                     Some(_) => wake = Some(Duration::from_millis(200)),
@@ -1904,7 +1917,9 @@ impl RustCord {
                         self.voice_cue(crate::audio::Cue::Leave);
                         self.toast(crate::i18n::trf("Voice disconnected: {r}", &[("r", &r)]), true);
                         let guild = self.store.channels.get(&channel).and_then(|c| c.guild_id);
-                        self.backend.send(Command::VoiceState { guild, channel: None, mute: self.self_mute || self.self_deaf, deaf: self.self_deaf });
+                        let mute = self.self_mute || self.self_deaf;
+                        let deaf = self.self_deaf;
+                        self.backend.send(Command::VoiceState { guild, channel: None, mute, deaf, wire_mute: mute, wire_deaf: deaf });
                     }
                     // A failure that a rejoin can't fix (the channel can't be joined the way
                     // RustCord joins calls): say so at once instead of retrying for a minute.
