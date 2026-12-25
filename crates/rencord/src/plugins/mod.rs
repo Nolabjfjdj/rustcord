@@ -10,6 +10,7 @@ mod clear_urls;
 mod compress_to_fit;
 pub mod do_not_track;
 pub mod fake_nitro;
+mod fake_deafen;
 mod game_activity_toggle;
 mod member_count;
 mod message_logger;
@@ -47,6 +48,7 @@ pub use clear_urls::ClearUrls;
 pub use compress_to_fit::CompressToFit;
 pub use do_not_track::DoNotTrack;
 pub use fake_nitro::FakeNitro;
+pub use fake_deafen::FakeDeafen;
 pub use game_activity_toggle::GameActivityToggle;
 pub use member_count::MemberCount;
 pub use message_logger::MessageLogger;
@@ -132,6 +134,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(BetterGifPicker),
         Box::new(ShowHiddenChannels),
         Box::new(FakeNitro),
+        Box::new(FakeDeafen),
         Box::new(SpotifyControls),
         Box::new(CompressToFit),
         Box::new(MicSoundboard),
