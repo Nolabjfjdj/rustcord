@@ -126,6 +126,9 @@ pub trait Plugin: Send {
     fn start(&mut self, _cx: &Cx) {}
     fn stop(&mut self, _cx: &Cx) {}
 
+    /// Adjust the voice-state flags sent to Discord without changing local audio.
+    fn voice_state(&mut self, _cx: &Cx, _mute: &mut bool, _deaf: &mut bool) {}
+
     /// Called before a message is sent. Mutate it, or return `false` to cancel.
     fn before_send(&mut self, _cx: &Cx, _msg: &mut OutgoingMessage) -> bool {
         true
@@ -402,6 +405,18 @@ impl Rencord {
             true
         });
         action
+    }
+
+    /// Apply enabled plugins to the voice flags sent to Discord. These values
+    /// must not be used to gate the local microphone or speaker.
+    pub fn voice_state(&mut self, mute: bool, deaf: bool) -> (bool, bool) {
+        let mut mute = mute;
+        let mut deaf = deaf;
+        self.each(|p, cx| {
+            p.voice_state(cx, &mut mute, &mut deaf);
+            true
+        });
+        (mute, deaf)
     }
 
     pub fn typing(&mut self, channel: Id) -> bool {
