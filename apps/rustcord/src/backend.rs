@@ -168,7 +168,7 @@ pub enum Command {
     FetchShop,
     /// Ask the gateway to put you in (or take you out of: `channel` None) a
     /// voice channel: op 4.
-    VoiceState { guild: Option<Id>, channel: Option<Id>, mute: bool, deaf: bool },
+    VoiceState { guild: Option<Id>, channel: Option<Id>, mute: bool, deaf: bool, wire_mute: bool, wire_deaf: bool },
     /// Somebody moved you to this voice channel: later voice state updates name it.
     VoiceMoved(Id),
     /// Both halves of the voice credentials arrived: start the call.
@@ -177,7 +177,7 @@ pub enum Command {
     /// End the call (the op 4 to leave is sent separately).
     VoiceDisconnect,
     /// Mute / deafen changed: applied to the running call and sent as one voice state.
-    VoiceSelfState { mute: bool, deaf: bool },
+    VoiceSelfState { mute: bool, deaf: bool, wire_mute: bool, wire_deaf: bool },
     /// You're in a Stage's audience (suppressed): nothing is sent from the
     /// mic, whatever your own mute says. Not a voice state: Discord sets it.
     VoiceSuppress(bool),
@@ -964,6 +964,8 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
     // Which call that is, as the app counts them.
     let mut call_gen = 0;
     let mut voice_where: Option<(Option<Id>, Id, bool, bool)> = None;
+    // The flags sent to Discord can differ from the local audio gates (FakeDeafen).
+    let mut voice_wire: Option<(bool, bool)> = None;
     let mut suppressed = false;
     // Your camera is on in the call (voice states say so: `self_video`).
     let mut video_on = false;
@@ -1048,8 +1050,8 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                 Ok(cmd) => cmd,
                 Err(_) => {
                     toggles.send_now(tokio::time::Instant::now());
-                    if let (Some((guild, channel, mute, deaf)), Some(g)) = (voice_where, &gateway) {
-                        let _ = g.send(GatewayCommand::Send(voice_state(guild, Some(channel), mute, deaf, video_on)));
+                    if let (Some((guild, channel, _, _)), Some((wire_mute, wire_deaf)), Some(g)) = (voice_where, voice_wire, &gateway) {
+                        let _ = g.send(GatewayCommand::Send(voice_state(guild, Some(channel), wire_mute, wire_deaf, video_on)));
                     }
                     continue;
                 }
@@ -1398,16 +1400,17 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                     em.emit(Event::Shop(http.collectibles_shop().await.map_err(|e| format!("{e:#}"))));
                 });
             }
-            Command::VoiceState { guild, channel, mute, deaf } => {
+            Command::VoiceState { guild, channel, mute, deaf, wire_mute, wire_deaf } => {
                 toggles = VoiceToggles::default();
                 voice_where = channel.map(|c| (guild, c, mute, deaf));
+                voice_wire = channel.map(|_| (wire_mute, wire_deaf));
                 // (Joining, leaving and rejoining all start without the camera: the
                 // call that was sending it is over.)
                 if std::mem::take(&mut video_on) {
                     em.emit(Event::Camera(Ok(None)));
                 }
                 if let Some(g) = &gateway {
-                    let _ = g.send(GatewayCommand::Send(voice_state(guild, channel, mute, deaf, false)));
+                    let _ = g.send(GatewayCommand::Send(voice_state(guild, channel, wire_mute, wire_deaf, false)));
                 }
             }
             Command::VoiceMoved(channel) => {
@@ -1416,8 +1419,8 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                     // The new channel's call starts without the camera.
                     if std::mem::take(&mut video_on) {
                         em.emit(Event::Camera(Ok(None)));
-                        if let Some(g) = &gateway {
-                            let _ = g.send(GatewayCommand::Send(voice_state(*guild, Some(channel), *mute, *deaf, false)));
+                        if let (Some(g), Some((wire_mute, wire_deaf))) = (&gateway, voice_wire) {
+                            let _ = g.send(GatewayCommand::Send(voice_state(*guild, Some(channel), wire_mute, wire_deaf, false)));
                         }
                     }
                 }
@@ -1435,8 +1438,8 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                         // rather than show as on while nothing is sent.
                         if std::mem::take(&mut video_on) {
                             em.emit(Event::Camera(Ok(None)));
-                            if let (Some(g), Some((guild, channel, mute, deaf))) = (&gateway, &voice_where) {
-                                let _ = g.send(GatewayCommand::Send(voice_state(*guild, Some(*channel), *mute, *deaf, false)));
+                            if let (Some(g), Some((guild, channel, _, _)), Some((wire_mute, wire_deaf))) = (&gateway, &voice_where, voice_wire) {
+                                let _ = g.send(GatewayCommand::Send(voice_state(*guild, Some(*channel), wire_mute, wire_deaf, false)));
                             }
                         }
                         old.reconnect(cfg, rt, on_event)
@@ -1748,8 +1751,8 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                     }
                 };
                 if video_on != was_on {
-                    if let (Some((guild, channel, mute, deaf)), Some(g)) = (voice_where, &gateway) {
-                        let _ = g.send(GatewayCommand::Send(voice_state(guild, Some(channel), mute, deaf, video_on)));
+                    if let (Some((guild, channel, _, _)), Some((wire_mute, wire_deaf)), Some(g)) = (voice_where, voice_wire, &gateway) {
+                        let _ = g.send(GatewayCommand::Send(voice_state(guild, Some(channel), wire_mute, wire_deaf, video_on)));
                     }
                 }
                 em.emit(Event::Camera(result));
@@ -1766,17 +1769,20 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                     log::info!("voice: a soundboard sound for the mic was dropped (another call, no call audio, or too many waiting)");
                 }
             }
-            Command::VoiceSelfState { mute, deaf } => {
+            Command::VoiceSelfState { mute, deaf, wire_mute, wire_deaf } => {
                 // The device gates first (what you hear and send changes at once), then one
                 // voice state update tells Discord and everyone else.
                 if let Some(c) = &call {
                     c.set_self_mute(mute || suppressed);
                     c.set_self_deaf(deaf);
                 }
-                if let (Some((guild, channel, _, _)), Some(g)) = (voice_where, &gateway) {
+                if let Some((guild, channel, _, _)) = voice_where {
                     voice_where = Some((guild, channel, mute, deaf));
-                    if toggles.send_now(tokio::time::Instant::now()) {
-                        let _ = g.send(GatewayCommand::Send(voice_state(guild, Some(channel), mute, deaf, video_on)));
+                    voice_wire = Some((wire_mute, wire_deaf));
+                    if let Some(g) = &gateway {
+                        if toggles.send_now(tokio::time::Instant::now()) {
+                            let _ = g.send(GatewayCommand::Send(voice_state(guild, Some(channel), wire_mute, wire_deaf, video_on)));
+                        }
                     }
                 } else {
                     log::warn!("voice: mute/deafen changed but no voice channel is known to the backend");
